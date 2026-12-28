@@ -47,8 +47,8 @@ final class Settings {
         autoCloseSeconds = "Off".equals(autoClose) ? 0 : "30 seconds".equals(autoClose) ? 30 : "1 minute".equals(autoClose) ? 60
             : "2 minutes".equals(autoClose) ? 120 : "5 minutes".equals(autoClose) ? 300 : 600;
         lockEntity = text(m, "lockEntity").trim();
-        if (!lockEntity.isEmpty() && (lockEntity.length() > 255 || !lockEntity.matches("lock\\.[a-z0-9_]+")))
-            throw new IllegalArgumentException("Choose a lock entity or leave Door lock empty");
+        if (!lockEntity.isEmpty() && (lockEntity.length() > 255 || !lockEntity.matches("(lock|cover)\\.[a-z0-9_]+")))
+            throw new IllegalArgumentException("Choose a lock or gate cover entity, or leave Gate / door control empty");
         horizontal = number(m, "horizontal", 50, 0, 100) / 100f;
         vertical = number(m, "vertical", 50, 0, 100) / 100f;
         controlSize = number(m, "controlSize", 56, 48, 96);

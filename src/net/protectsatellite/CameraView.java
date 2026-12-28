@@ -62,7 +62,7 @@ final class CameraView extends FrameLayout implements TextureView.SurfaceTexture
         listen = button(listeningMuted ? "Listen" : "Mute"); listen.setOnClickListener(v -> {
             audioInterrupted = false; listeningMuted = !listeningMuted; styleListen(); applyMute();
         }); buttons.addView(listen, cell());
-        talk = button(settings.talkEnabled ? "Talk" : "Talk disabled"); talk.setEnabled(settings.talkEnabled);
+        talk = button("Talk"); talk.setVisibility(settings.talkEnabled ? VISIBLE : GONE); talk.setEnabled(settings.talkEnabled);
         talk.setContentDescription("Tap to start microphone transmission; tap again to stop. Transmission also stops at the configured time limit.");
         talk.setOnClickListener(v -> {
             if (disposed || stopping || !settings.talkEnabled || player == null) return;
@@ -93,7 +93,10 @@ final class CameraView extends FrameLayout implements TextureView.SurfaceTexture
         button.setImageDrawable(image); button.setContentDescription(label);
         if (android.os.Build.VERSION.SDK_INT >= 26) button.setTooltipText(label);
     }
-    private void styleListen() { icon(listen, listeningMuted ? "mdi:volume-off" : "mdi:volume-high", listeningMuted ? "Listen" : "Mute doorbell audio", android.R.drawable.ic_lock_silent_mode_off); }
+    private void styleListen() {
+        icon(listen, listeningMuted ? "mdi:volume-off" : "mdi:volume-high", listeningMuted ? "Muted — tap to listen" : "Listening — tap to mute", android.R.drawable.ic_lock_silent_mode_off);
+        colorButton(listen, listeningMuted);
+    }
     void applyTheme(KsTheme next) {
         theme = next;
         for (ImageButton b : controls) {
@@ -106,6 +109,7 @@ final class CameraView extends FrameLayout implements TextureView.SurfaceTexture
         styleListen(); updateTalkButton(); styleLock();
     }
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    private float dp(float n) { return n * getResources().getDisplayMetrics().density; }
     private void userActivity() {
         if (idleTimer == null || disposed || stopping) return;
         idleTimer.interaction(android.os.SystemClock.uptimeMillis()); scheduleIdle();
@@ -135,10 +139,32 @@ final class CameraView extends FrameLayout implements TextureView.SurfaceTexture
         button.setBackgroundTintList(ColorStateList.valueOf(red ? 0xFFC62828 : 0xFF2E7D32));
         if (button.getDrawable() != null) button.getDrawable().setTint(Color.WHITE);
     }
+    private void strike(ImageButton button) {
+        Drawable base = button.getDrawable(); if (base == null) return;
+        Drawable slash = new Drawable() {
+            private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            @Override public void draw(android.graphics.Canvas canvas) {
+                paint.setColor(Color.WHITE); paint.setStrokeWidth(dp(2.2f)); paint.setStyle(android.graphics.Paint.Style.STROKE); paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                android.graphics.Rect b = getBounds();
+                float inset = b.width() * 0.18f;
+                canvas.drawLine(b.left + inset, b.bottom - inset, b.right - inset, b.top + inset, paint);
+            }
+            @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+            @Override public void setColorFilter(android.graphics.ColorFilter cf) { paint.setColorFilter(cf); }
+            @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+        };
+        slash.setBounds(0, 0, dp(26), dp(26));
+        android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(new Drawable[] { base, slash });
+        layers.setBounds(0, 0, dp(26), dp(26)); button.setImageDrawable(layers);
+    }
     private void styleLock() {
         doorLock.setVisibility(!settings.lockEntity.isEmpty() && ("locked".equals(lockState) || "unlocked".equals(lockState)) ? VISIBLE : GONE);
-        icon(doorLock, "locked".equals(lockState) ? "mdi:lock" : "mdi:lock-open", "locked".equals(lockState) ? "Locked — tap to unlock" : "Unlocked — tap to lock", android.R.drawable.ic_lock_lock);
-        colorButton(doorLock, "unlocked".equals(lockState)); doorLock.setEnabled(!lockBusy && !disposed && !stopping); doorLock.setAlpha(lockBusy ? .55f : 1f);
+        boolean cover = settings.lockEntity.startsWith("cover.");
+        boolean secure = "locked".equals(lockState);
+        String label = cover ? (secure ? "Closed — tap to open" : "Open — tap to close") : (secure ? "Locked — tap to unlock" : "Unlocked — tap to lock");
+        String glyph = cover ? (secure ? "mdi:door-closed" : "mdi:door-open") : (secure ? "mdi:lock" : "mdi:lock-open");
+        icon(doorLock, glyph, label, android.R.drawable.ic_lock_lock);
+        colorButton(doorLock, !secure); doorLock.setEnabled(!lockBusy && !disposed && !stopping); doorLock.setAlpha(lockBusy ? .55f : 1f);
     }
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) { super.onSizeChanged(w, h, oldw, oldh); post(this::layoutImage); }
     private void layoutImage() {
@@ -187,11 +213,15 @@ final class CameraView extends FrameLayout implements TextureView.SurfaceTexture
     }
     private void updateTalkButton() {
         if (talk == null) return;
-        boolean highlighted = talkState.active() || talkState.stopping();
+        boolean active = talkState.active();
+        boolean stoppingTalk = talkState.stopping();
+        boolean idleMuted = settings.talkEnabled && !active && !stoppingTalk;
+        talk.setVisibility(settings.talkEnabled ? VISIBLE : GONE);
         talk.setBackgroundTintList(null); talk.setBackground(ThemeUi.surface(theme, "surfaceContainerHigh", 100));
-        icon(talk, "mdi:microphone", settings.talkEnabled ? talkState.label() : "Talk disabled", android.R.drawable.ic_btn_speak_now);
-        if (settings.talkEnabled) colorButton(talk, highlighted);
-        talk.setEnabled(settings.talkEnabled && player != null && !talkState.stopping() && !disposed && !stopping);
+        icon(talk, "mdi:microphone", talkState.label(), android.R.drawable.ic_btn_speak_now);
+        colorButton(talk, idleMuted || stoppingTalk);
+        if (idleMuted) strike(talk);
+        talk.setEnabled(player != null && !talkState.stopping() && !disposed && !stopping);
         talk.setContentDescription(talkState.active() ? "Microphone session enabled. Tap to stop transmitting." : "Tap to start microphone transmission.");
         scheduleIdle();
     }

@@ -3,7 +3,7 @@
   "apiVersion": 1,
   "id": "protect-camera",
   "name": "UniFi Protect Doorbell",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "minAndroidSdk": 26,
   "entryClass": "net.protectsatellite.ProtectPlugin",
   "description": "Live UniFi Protect doorbell video, listening and two-way audio. Includes guided setup and optional Home Assistant door-lock control. No restreamer required.",
@@ -35,7 +35,7 @@
     {"key": "muteWhileTalking", "type": "boolean", "title": "Mute listening while talking", "default": true, "group": "Audio", "visibleWhen": {"key": "connectionState", "equals": "validated"}},
     {"key": "talkEnabled", "type": "boolean", "title": "Enable two-way audio", "default": false, "group": "Audio", "visibleWhen": {"key": "connectionState", "equals": "validated"}, "description": "Tap the microphone to start/stop. Green is off; red is starting, live or stopping. Close, backgrounding, stream failure and microphone auto-off stop transmission."},
     {"key": "talkLimit", "type": "number", "title": "Microphone auto-off (seconds)", "default": 20, "min": 5, "max": 60, "step": 5, "group": "Advanced", "visibleWhen": {"key": "connectionState", "equals": "validated"}, "description": "Maximum Talk duration, including connection time."},
-    {"key": "lockEntity", "type": "entity", "domain": "lock", "title": "Door lock (optional)", "default": "", "group": "Home Assistant", "visibleWhen": {"key": "connectionState", "equals": "validated"}, "description": "Green locked, red unlocked. Tap toggles without confirmation. Unknown/unavailable is hidden. Uses this kiosk's HA connection; blank disables."},
+    {"key": "lockEntity", "type": "entity", "domain": ["lock", "cover"], "title": "Gate / door control (optional)", "default": "", "group": "Home Assistant", "visibleWhen": {"key": "connectionState", "equals": "validated"}, "description": "Lock or gate cover. Green locked/closed, red unlocked/open. Tap toggles without confirmation. Covers must be door, gate, garage or shutter. Unknown/unavailable is hidden. Uses this kiosk's HA connection; blank disables."},
     {"key": "certificatePin", "type": "string", "title": "API certificate SHA-256 (optional)", "default": "", "group": "Advanced", "visibleWhen": {"key": "connectionState", "equals": "validated"}, "description": "Managed by certificate acceptance. Blank uses Android TLS trust."},
     {"key": "certificatePinConsole", "type": "string", "title": "Certificate approval console", "default": "", "group": "Advanced", "visibleWhen": {"key": "connectionState", "equals": "validated"}, "description": "Managed by setup. Changing the console clears approval."}
   ]

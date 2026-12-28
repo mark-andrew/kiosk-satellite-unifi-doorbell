@@ -62,13 +62,33 @@ final class RemoteSetupTest {
             CoreTest.check("validated".equals(host.stored.get("connectionState")), "Connection status Refresh performs real validation rather than leaving a host run unanswered");
             host.stored.put("quality", "high"); start(adapter, host, "streams", "quality"); waitFor(() -> "success".equals(host.states.get("streams")));
             CoreTest.check(host.stored.get("quality").equals("high") && !host.ids.get("quality").contains("high"), "Unavailable saved quality stays saved with picker warning, never silently falls back");
+            int autoStreams = streams.get(), runs = host.states.size();
             host.stored.put("cameraId", "cam2"); adapter.configured(host.stored);
-            CoreTest.check(host.ids.get("quality").isEmpty() && !host.ids.get("cameraId").isEmpty(), "Camera change clears old-camera stream choices");
+            CoreTest.check(host.ids.get("quality").isEmpty() && !host.ids.get("cameraId").isEmpty(), "Camera change clears old-camera stream choices immediately");
+            waitFor(() -> streams.get() > autoStreams && host.ids.get("quality").equals(Arrays.asList("low", "medium")));
+            CoreTest.check(host.states.size() == runs && "validated".equals(host.stored.get("connectionState")), "Camera change auto-discovers streams without a host run");
+            int autoOpens = opens.get();
             host.stored.put("apiKey", "replacement-test-key"); adapter.configured(host.stored);
-            CoreTest.check(host.ids.get("cameraId").isEmpty(), "Credential change invalidates old camera choices");
-            CoreTest.check("unvalidated".equals(host.stored.get("connectionState")), "Credential change hides dependent settings again");
+            CoreTest.check("unvalidated".equals(host.stored.get("connectionState")), "Credential change hides dependent settings until auto-validation completes");
+            waitFor(() -> opens.get() > autoOpens && !host.ids.get("cameraId").isEmpty() && "validated".equals(host.stored.get("connectionState")));
+            CoreTest.check(host.states.size() == runs, "Credential change auto-validates and republishes doorbells without a host run");
             host.canceled.add("expired"); int before = opens.get(); start(adapter, host, "expired", "cameraId");
             CoreTest.check(opens.get() == before, "Expired/rejected host run opens no connection");
+        }
+        Host auto = new Host(); auto.stored.put("console", ""); auto.stored.put("apiKey", ""); auto.stored.put("connectionState", "unvalidated");
+        try (RemoteSetupAdapter adapter = new RemoteSetupAdapter(auto, auto.stored, saver(auto), factory)) {
+            int before = opens.get(); auto.stored.put("console", "console.example"); auto.stored.put("apiKey", "test-key"); adapter.configured(auto.stored);
+            waitFor(() -> !auto.ids.get("cameraId").isEmpty());
+            CoreTest.check(opens.get() == before + 1 && "validated".equals(auto.stored.get("connectionState")), "Saving connection details auto-loads doorbells");
+            CoreTest.check(auto.states.isEmpty(), "Auto-load creates no host run");
+            auto.stored.put("cameraId", "cam1"); adapter.configured(auto.stored);
+            waitFor(() -> auto.ids.get("quality").equals(Arrays.asList("low", "medium")));
+            CoreTest.check(auto.states.isEmpty(), "Picking a doorbell auto-loads streams without a host run");
+        }
+        Host incomplete = new Host(); incomplete.stored.put("console", "console.example"); incomplete.stored.put("apiKey", "");
+        try (RemoteSetupAdapter adapter = new RemoteSetupAdapter(incomplete, incomplete.stored, saver(incomplete), factory)) {
+            int before = opens.get(); incomplete.stored.put("console", "other.example"); adapter.configured(incomplete.stored);
+            CoreTest.check(opens.get() == before && incomplete.ids.get("cameraId").isEmpty(), "Incomplete credentials do not auto-load or access Protect");
         }
         Host unselected = new Host(); unselected.stored.putAll(config()); unselected.stored.remove("cameraId");
         try (RemoteSetupAdapter adapter = new RemoteSetupAdapter(unselected, unselected.stored, saver(unselected), factory)) {

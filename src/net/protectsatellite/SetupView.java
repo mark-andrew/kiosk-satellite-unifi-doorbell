@@ -3,6 +3,7 @@ package net.protectsatellite;
 
 import android.app.*;
 import android.content.Context;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.text.*;
 import android.view.*;
@@ -12,6 +13,7 @@ import me.jxl.kiosk.plugins.KsTheme;
 
 /** Stock-SDK native setup renderer. Shared workflow has no Android dependency. */
 final class SetupView extends FrameLayout implements Application.ActivityLifecycleCallbacks {
+    private enum Category { CONNECT, DOORBELL, VIEW, AUDIO, HA }
     private final SetupController controller;
     private final Runnable closeAction;
     private final Runnable savedAction;
@@ -20,14 +22,17 @@ final class SetupView extends FrameLayout implements Application.ActivityLifecyc
     private final Map<String, Object> preferences = new HashMap<>();
     private final List<CheckBox> checks = new ArrayList<>();
     private final List<Spinner> selectors = new ArrayList<>();
+    private final Map<Category, Button> tabs = new EnumMap<>(Category.class);
+    private final Map<Category, View> panels = new EnumMap<>(Category.class);
+    private Category current = Category.CONNECT;
     private KsTheme theme;
     private final List<TextView> labels = new ArrayList<>();
     private final List<EditText> inputs = new ArrayList<>();
     private final List<Button> buttons = new ArrayList<>();
     private final EditText console, key;
-    private final List<View> gated = new ArrayList<>();
+    private final LinearLayout root;
     private LinearLayout crop;
-    private final TextView status, certificate;
+    private final TextView status, certificate, doorbellHint;
     private final Button validate, accept, save;
     private final Spinner cameras, streams;
     private final Application application;
@@ -36,75 +41,105 @@ final class SetupView extends FrameLayout implements Application.ActivityLifecyc
     private TextView initialProblem;
     private boolean updatingStreams;
     private boolean disposed;
-    private boolean gatingShown;
+    private final Map<String, Object> baselinePreferences = new HashMap<>();
+    private final String baselineConsole, baselineKey, baselineCamera, baselineQuality;
+    private boolean cameraChanged, qualityChanged;
+
     SetupView(Context context, KsTheme theme, Map<String, Object> values, String reason, SetupController.Save apply, Runnable closeAction, Runnable savedAction, Runnable backgroundAction, HaLocks locks) {
         super(context); this.theme = theme; this.closeAction = closeAction; this.savedAction = savedAction; this.backgroundAction = backgroundAction; this.locks = locks;
         Settings initial = new Settings(values);
         setBackgroundColor(theme.color("surface")); setClickable(true);
-        ScrollView scroll = new ScrollView(context); addView(scroll, new LayoutParams(-1, -1));
-        LinearLayout content = new LinearLayout(context); content.setOrientation(LinearLayout.VERTICAL); content.setPadding(dp(24), dp(12), dp(24), dp(24)); scroll.addView(content);
-        LinearLayout header = new LinearLayout(context);
-        TextView title = text("Set up Protect doorbell", 24); header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Button back = button("Close"); back.setOnClickListener(v -> { dispose(); closeAction.run(); }); header.addView(back); content.addView(header);
-        content.addView(text("Connect to Protect and choose your doorbell. Setup does not start video or the microphone.", 15));
-        if (!reason.isEmpty()) { initialProblem = text(reason, 16); initialProblem.setTextColor(theme.color("error")); content.addView(initialProblem); }
-        LinearLayout connection = section(content, "Connection / Doorbell", initial.cameraId.isEmpty());
-        connection.addView(text("Validate the connection to choose a UniFi doorbell and its enabled stream.", 15));
-        console = field(connection, "Console hostname or IP (optional port)", false);
+        root = new LinearLayout(context); root.setOrientation(LinearLayout.VERTICAL); addView(root, new LayoutParams(-1, -1));
+        LinearLayout header = new LinearLayout(context); header.setPadding(dp(24), dp(7), dp(24), 0);
+        TextView title = text("Set up Protect doorbell", 20); title.setPadding(0, dp(2), 0, dp(2)); header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        Button back = button("Close"); back.setOnClickListener(v -> { dispose(); closeAction.run(); }); header.addView(back); root.addView(header);
+        HorizontalScrollView navScroll = new HorizontalScrollView(context); navScroll.setPadding(dp(24), 0, dp(24), 0);
+        LinearLayout nav = new LinearLayout(context);
+        category(nav, "Connect", Category.CONNECT);
+        category(nav, "Doorbell", Category.DOORBELL);
+        category(nav, "View", Category.VIEW);
+        category(nav, "Audio", Category.AUDIO);
+        category(nav, "Home Assistant", Category.HA);
+        navScroll.addView(nav); root.addView(navScroll, new LinearLayout.LayoutParams(-1, -2));
+        status = text("", 16); padSides(status); root.addView(status);
+        if (!reason.isEmpty()) { initialProblem = text(reason, 16); initialProblem.setTextColor(theme.color("error")); padSides(initialProblem); root.addView(initialProblem); }
+        FrameLayout panelHost = new FrameLayout(context); root.addView(panelHost, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        LinearLayout connect = panel(panelHost, Category.CONNECT);
+        connect.addView(text("Enter your Protect console hostname or IP and a separate API key, then validate. Validation never starts video or the microphone.", 15));
+        console = field(connect, "Console hostname or IP (optional port)", false);
         String origin = Objects.toString(values.get("console"), ""); console.setText(origin.startsWith("https://") ? origin.substring(8) : origin);
         console.setSingleLine(true);
-        key = field(connection, "Protect API key", true); key.setText(Objects.toString(values.get("apiKey"), ""));
-        validate = button("Validate connection"); connection.addView(validate);
-        status = text("", 16); content.addView(status);
-        certificate = text("", 14); certificate.setTextIsSelectable(true); certificate.setVisibility(GONE); connection.addView(certificate);
-        accept = button("Accept this certificate and validate"); accept.setVisibility(GONE); connection.addView(accept);
-        LinearLayout selection = new LinearLayout(context); selection.setOrientation(LinearLayout.VERTICAL); connection.addView(selection); gated.add(selection);
-        selection.addView(text("Doorbell", 17)); cameras = new Spinner(context); selection.addView(cameras);
-        selection.addView(text("Enabled stream", 17)); streams = new Spinner(context); selection.addView(streams);
-        LinearLayout display = section(content, "Display", true);
-        preference(display, "Image sizing", "sizing", initial.sizing, "Fit", "Fill", "Stretch");
-        preference(display, "Viewport aspect", "viewport", initial.viewport, "Auto", "4:3", "16:9", "16:10");
-        preference(display, "Control placement", "controls", initial.controls, "Top", "Bottom", "Left", "Right");
-        preference(display, "Auto-close after inactivity", "autoClose", initial.autoClose, "Off", "30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes");
-        display.addView(text("Controls reset the timer. Talk holds it; a fresh timeout starts once transmission has stopped.", 14));
-        crop = new LinearLayout(context); crop.setOrientation(LinearLayout.VERTICAL); display.addView(crop);
+        key = field(connect, "Protect API key", true); key.setText(Objects.toString(values.get("apiKey"), ""));
+        validate = button("Validate connection"); connect.addView(validate);
+        certificate = text("", 14); certificate.setTextIsSelectable(true); certificate.setVisibility(GONE); connect.addView(certificate);
+        accept = button("Accept this certificate and validate"); accept.setVisibility(GONE); connect.addView(accept);
+
+        LinearLayout doorbell = panel(panelHost, Category.DOORBELL);
+        doorbellHint = text("Validate the connection to choose a doorbell and an enabled stream.", 15); doorbell.addView(doorbellHint);
+        doorbell.addView(text("Doorbell", 17)); cameras = new Spinner(context); doorbell.addView(cameras);
+        doorbell.addView(text("Enabled stream", 17)); streams = new Spinner(context); doorbell.addView(streams);
+
+        LinearLayout view = panel(panelHost, Category.VIEW);
+        preference(view, "Image sizing", "sizing", initial.sizing, "Fit", "Fill", "Stretch");
+        preference(view, "Viewport aspect", "viewport", initial.viewport, "Auto", "4:3", "16:9", "16:10");
+        preference(view, "Control placement", "controls", initial.controls, "Top", "Bottom", "Left", "Right");
+        preference(view, "Auto-close after inactivity", "autoClose", initial.autoClose, "Off", "30 seconds", "1 minute", "2 minutes", "5 minutes", "10 minutes");
+        view.addView(text("Controls reset the timer. Talk holds it; a fresh timeout starts once transmission has stopped.", 14));
+        crop = new LinearLayout(context); crop.setOrientation(LinearLayout.VERTICAL); view.addView(crop);
         slider(crop, "Horizontal crop position", "horizontal", Math.round(initial.horizontal * 100), 0, 100, 1);
         slider(crop, "Vertical crop position", "vertical", Math.round(initial.vertical * 100), 0, 100, 1);
         updateCrop();
-        slider(display, "Control size (dp)", "controlSize", initial.controlSize, 48, 96, 4);
-        LinearLayout audio = section(content, "Audio", true);
+        slider(view, "Control size (dp)", "controlSize", initial.controlSize, 48, 96, 4);
+
+        LinearLayout audio = panel(panelHost, Category.AUDIO);
         flag(audio, "Start with listening muted", "startMuted", initial.startMuted);
         flag(audio, "Mute listening while talking", "muteWhileTalking", initial.muteWhileTalking);
         flag(audio, "Enable two-way audio", "talkEnabled", initial.talkEnabled);
         slider(audio, "Microphone auto-off (seconds)", "talkLimit", initial.talkLimit, 5, 60, 5);
         audio.addView(text("Other apps may lower their audio while listening or talking. Kiosk Satellite's built-in music is unaffected.", 14));
-        LinearLayout door = section(content, "Door lock (optional)", !initial.lockEntity.isEmpty());
-        door.addView(text("Green: locked. Red: unlocked. Tap toggles lock/unlock without confirmation. Unknown/unavailable is hidden. Uses this kiosk's HA connection.", 14));
-        Spinner lockPicker = new Spinner(context); door.addView(lockPicker); selectors.add(lockPicker);
-        List<String> lockIds = new ArrayList<>(); lockIds.add(""); if (!initial.lockEntity.isEmpty()) lockIds.add(initial.lockEntity);
-        List<String> lockNames = new ArrayList<>(); lockNames.add("None — hide lock button"); if (!initial.lockEntity.isEmpty()) lockNames.add(initial.lockEntity);
-        lockPicker.setAdapter(adapter(lockNames)); lockPicker.setSelection(initial.lockEntity.isEmpty() ? 0 : 1); preferences.put("lockEntity", initial.lockEntity);
+
+        LinearLayout homeAssistant = panel(panelHost, Category.HA);
+        homeAssistant.addView(text("Lock or gate cover. Green: locked/closed. Red: unlocked/open. Tap toggles without confirmation. Covers must be a door, gate, garage or shutter. Unknown/unavailable is hidden. Uses this kiosk's HA connection.", 14));
+        Spinner lockPicker = new Spinner(context); homeAssistant.addView(lockPicker); selectors.add(lockPicker);
+        final String savedLock = initial.lockEntity;
+        List<String> lockIds = new ArrayList<>(); lockIds.add("");
+        List<String> lockNames = new ArrayList<>(); lockNames.add("None — hide control button");
+        if (!savedLock.isEmpty()) { lockIds.add(savedLock); lockNames.add("Saved lock or gate — loading name…"); }
+        lockPicker.setAdapter(adapter(lockNames)); lockPicker.setSelection(savedLock.isEmpty() ? 0 : 1); preferences.put("lockEntity", savedLock);
+        if (!savedLock.isEmpty()) locks.resolveName(savedLock, name -> post(() -> {
+            if (disposed || lockIds.size() != 2 || !savedLock.equals(lockIds.get(1))) return;
+            lockNames.set(1, name.isEmpty() ? HaLocks.unnamed(savedLock) : name);
+            if (lockPicker.getAdapter() instanceof ArrayAdapter) ((ArrayAdapter<?>) lockPicker.getAdapter()).notifyDataSetChanged();
+        }));
         lockPicker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             public void onNothingSelected(android.widget.AdapterView<?> p) {}
-            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) { if (pos >= 0 && pos < lockIds.size()) preferences.put("lockEntity", lockIds.get(pos)); }
+            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) { if (pos >= 0 && pos < lockIds.size()) { preferences.put("lockEntity", lockIds.get(pos)); refreshSave(controller.state()); } }
         });
-        TextView lockStatus = text("", 14); door.addView(lockStatus);
-        Button loadLocks = button("Choose from Home Assistant locks"); door.addView(loadLocks);
+        TextView lockStatus = text("", 14); homeAssistant.addView(lockStatus);
+        Button loadLocks = button("Choose from Home Assistant locks and gates"); homeAssistant.addView(loadLocks);
         loadLocks.setOnClickListener(v -> {
-            lockStatus.setText("Loading locks…");
+            lockStatus.setText("Loading locks and gates…");
             locks.openPicker((found, error) -> post(() -> {
                 if (disposed) return;
                 if (!error.isEmpty()) { lockStatus.setText(error); return; }
                 String selected = Objects.toString(preferences.get("lockEntity"), "");
-                lockIds.clear(); lockNames.clear(); lockIds.add(""); lockNames.add("None — hide lock button");
+                lockIds.clear(); lockNames.clear(); lockIds.add(""); lockNames.add("None — hide control button");
                 for (HaLocks.Choice choice : found) { lockIds.add(choice.id); lockNames.add(choice.toString()); }
-                if (!selected.isEmpty() && !lockIds.contains(selected)) { lockIds.add(selected); lockNames.add(selected + " (saved)"); }
+                if (!selected.isEmpty() && !lockIds.contains(selected)) { lockIds.add(selected); lockNames.add("Saved lock or gate — not listed by Home Assistant"); }
                 lockPicker.setAdapter(adapter(lockNames)); lockPicker.setSelection(Math.max(0, lockIds.indexOf(selected)));
-                lockStatus.setText(found.isEmpty() ? "No locks returned by Home Assistant" : "Choose a lock, or None to hide the button");
+                lockStatus.setText(found.isEmpty() ? "No locks or gates returned by Home Assistant" : "Choose a lock or gate, or None to hide the button");
             }));
         });
-        save = button("Save and open doorbell"); save.setEnabled(false); content.addView(save);
+
+        LinearLayout footer = new LinearLayout(context); footer.setGravity(Gravity.END); footer.setPadding(dp(24), 0, dp(24), 0);
+        save = button("Save"); footer.addView(save); root.addView(footer);
         controller = new SetupController(values, apply, next -> post(() -> { if (!disposed && controllerStateIs(next)) render(next); }));
+        baselineConsole = console.getText().toString();
+        baselineKey = key.getText().toString();
+        baselinePreferences.putAll(preferences);
+        baselineCamera = initial.cameraId;
+        baselineQuality = initial.quality;
         TextWatcher edits = new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int st, int count, int after) {}
             public void onTextChanged(CharSequence s, int st, int before, int count) { controller.invalidate(); }
@@ -122,6 +157,8 @@ final class SetupView extends FrameLayout implements Application.ActivityLifecyc
                 if (position < 0 || position >= choices.size()) return;
                 DiscoveredCamera selected = choices.get(position);
                 controller.chooseCamera(selected.id);
+                cameraChanged = !baselineCamera.equals(selected.id);
+                refreshSave(controller.state());
             }
         });
         streams.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
@@ -130,6 +167,8 @@ final class SetupView extends FrameLayout implements Application.ActivityLifecyc
                 if (updatingStreams || position < 0 || position > qualities.size()) return;
                 String quality = position == 0 ? "" : qualities.get(position - 1);
                 if (!quality.equals(controller.state().quality)) controller.chooseQuality(quality);
+                qualityChanged = !baselineQuality.equals(quality);
+                refreshSave(controller.state());
             }
         });
         save.setOnClickListener(v -> {
@@ -141,19 +180,37 @@ final class SetupView extends FrameLayout implements Application.ActivityLifecyc
         });
         Context app = context.getApplicationContext(); application = app instanceof Application ? (Application) app : null;
         if (application != null) application.registerActivityLifecycleCallbacks(this);
+        current = initial.cameraId.isEmpty() ? Category.CONNECT : Category.DOORBELL;
+        show(current);
         render(controller.state());
         if (!initial.cameraId.isEmpty()) controller.validate(console.getText().toString(), key.getText().toString());
+    }
+
+    private void category(LinearLayout nav, String label, Category category) {
+        Button button = button(label); button.setOnClickListener(v -> show(category)); tabs.put(category, button); nav.addView(button);
+    }
+    private LinearLayout panel(FrameLayout host, Category category) {
+        ScrollView scroll = new ScrollView(getContext());
+        LinearLayout content = new LinearLayout(getContext()); content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(24), dp(12), dp(24), dp(24)); scroll.addView(content, new ScrollView.LayoutParams(-1, -1));
+        host.addView(scroll, new FrameLayout.LayoutParams(-1, -1)); panels.put(category, scroll); return content;
+    }
+    private void show(Category category) {
+        current = category;
+        for (Category item : Category.values()) {
+            View panel = panels.get(item); if (panel != null) panel.setVisibility(item == category ? VISIBLE : GONE);
+            Button tab = tabs.get(item); if (tab != null) styleActionButton(tab, item == category);
+        }
     }
     private boolean controllerStateIs(SetupController.State state) { return controller.state() == state; }
     private void render(SetupController.State state) {
         boolean ready = controller.validated();
-        if (!ready || !gatingShown) for (View item : gated) item.setVisibility(ready ? VISIBLE : GONE);
-        gatingShown = ready;
+        boolean offer = state.certificate != null;
         status.setText(state.message); status.setTextColor(theme.color(state.error ? "error" : "onSurface"));
         validate.setEnabled(!state.busy); validate.setText(state.busy ? "Validating…" : "Validate connection");
-        boolean offer = state.certificate != null;
         certificate.setVisibility(offer ? VISIBLE : GONE); accept.setVisibility(offer ? VISIBLE : GONE);
         certificate.setText(offer ? state.certificate.details : "");
+        doorbellHint.setVisibility(ready ? GONE : VISIBLE);
         if (choices != state.cameras) {
             choices = state.cameras;
             List<String> names = new ArrayList<>(); int selected = 0;
@@ -170,19 +227,20 @@ final class SetupView extends FrameLayout implements Application.ActivityLifecyc
             updatingStreams = true; streams.setAdapter(adapter(names));
             streams.setSelection(state.quality.isEmpty() ? 0 : qualities.indexOf(state.quality) + 1); updatingStreams = false;
         }
-        save.setEnabled(controller.canSavePreferences() || !state.busy && !state.error && !offer && !choices.isEmpty() && state.streams.contains(state.quality));
-        save.setAlpha(save.isEnabled() ? 1f : .5f);
-        cameras.setEnabled(!offer && !choices.isEmpty()); streams.setEnabled(!state.busy && !state.error && !qualities.isEmpty());
+        refreshSave(state);
+        cameras.setEnabled(ready && !offer && !choices.isEmpty()); streams.setEnabled(ready && !state.busy && !state.error && !qualities.isEmpty());
     }
-    private LinearLayout section(LinearLayout parent, String title, boolean expanded) {
-        if (!"Connection / Doorbell".equals(title)) {
-            LinearLayout wrapper = new LinearLayout(getContext()); wrapper.setOrientation(LinearLayout.VERTICAL);
-            parent.addView(wrapper); gated.add(wrapper); parent = wrapper;
-        }
-        Button toggle = button(title + " ▾"); parent.addView(toggle);
-        LinearLayout body = new LinearLayout(getContext()); body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(12), dp(4), dp(12), dp(12));
-        parent.addView(body); body.setVisibility(expanded ? VISIBLE : GONE);
-        toggle.setOnClickListener(v -> body.setVisibility(body.getVisibility() == VISIBLE ? GONE : VISIBLE)); return body;
+    /** Grey Save for an established connection until something is actually changed; first-time setup stays saveable. */
+    private boolean hasChanges() {
+        return !baselineConsole.equals(console.getText().toString()) || !baselineKey.equals(key.getText().toString())
+                || !baselinePreferences.equals(preferences) || cameraChanged || qualityChanged;
+    }
+    private void refreshSave(SetupController.State state) {
+        if (save == null || controller == null) return;
+        boolean valid = controller.canSavePreferences() || !state.busy && !state.error && state.certificate == null
+                && !choices.isEmpty() && state.streams.contains(state.quality);
+        save.setEnabled(valid && (baselineCamera.isEmpty() || hasChanges()));
+        save.setAlpha(save.isEnabled() ? 1f : .5f);
     }
     private void preference(LinearLayout parent, String title, String key, String value, String... options) {
         parent.addView(text(title, 16)); Spinner spinner = new Spinner(getContext()); selectors.add(spinner);
@@ -190,7 +248,7 @@ final class SetupView extends FrameLayout implements Application.ActivityLifecyc
         preferences.put(key, value); parent.addView(spinner);
         spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             public void onNothingSelected(android.widget.AdapterView<?> p) {}
-            public void onItemSelected(android.widget.AdapterView<?> p, View v, int at, long id) { if (at >= 0 && at < options.length) { preferences.put(key, options[at]); if ("sizing".equals(key)) updateCrop(); } }
+            public void onItemSelected(android.widget.AdapterView<?> p, View v, int at, long id) { if (at >= 0 && at < options.length) { preferences.put(key, options[at]); if ("sizing".equals(key)) updateCrop(); refreshSave(controller.state()); } }
         });
     }
     private void updateCrop() { if (crop != null) crop.setVisibility("Fill".equals(preferences.get("sizing")) ? VISIBLE : GONE); }
@@ -201,13 +259,13 @@ final class SetupView extends FrameLayout implements Application.ActivityLifecyc
         preferences.put(key, value); parent.addView(slider);
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onStartTrackingTouch(SeekBar s) {} public void onStopTrackingTouch(SeekBar s) {}
-            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { int n = min + p * step; preferences.put(key, n); label.setText(title + ": " + n); } }
+            public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) { int n = min + p * step; preferences.put(key, n); label.setText(title + ": " + n); refreshSave(controller.state()); } }
         });
     }
     private void flag(LinearLayout parent, String label, String key, boolean value) {
         CheckBox check = new CheckBox(getContext()); checks.add(check); check.setText(label); theme.styleText(check, 16, 400, "onSurface");
         check.setButtonTintList(android.content.res.ColorStateList.valueOf(theme.color("primary"))); check.setChecked(value); parent.addView(check); preferences.put(key, value);
-        check.setOnCheckedChangeListener((b, selected) -> preferences.put(key, selected));
+        check.setOnCheckedChangeListener((b, selected) -> { preferences.put(key, selected); refreshSave(controller.state()); });
     }
     private ArrayAdapter<String> adapter(List<String> names) {
             ArrayAdapter<String> adapter = new ArrayAdapter<String>(getContext(), android.R.layout.simple_spinner_item, names) {
@@ -241,7 +299,14 @@ final class SetupView extends FrameLayout implements Application.ActivityLifecyc
         return view;
     }
     private TextView text(String value, int size) { TextView t = new TextView(getContext()); t.setText(value); theme.styleText(t, size, size >= 20 ? 600 : 400, "onSurface"); t.setPadding(0, dp(6), 0, dp(6)); labels.add(t); return t; }
-    private Button button(String value) { Button b = new Button(getContext()); b.setText(value); theme.stylePill(b, true); b.setMinHeight(dp(48)); buttons.add(b); return b; }
+    private Button button(String value) { Button b = new Button(getContext()); b.setText(value); styleActionButton(b, true); buttons.add(b); return b; }
+    /** Pill buttons with tighter vertical metrics so the header, tabs and footer use less of the visible screen. */
+    private void styleActionButton(Button button, boolean filled) {
+        theme.stylePill(button, filled);
+        button.setIncludeFontPadding(false);
+        button.setPadding(dp(16), dp(5), dp(16), dp(5));
+        button.setMinHeight(dp(44)); button.setMinimumHeight(dp(44));
+    }
     private void styleInput(EditText input) {
         theme.styleText(input, 16, 400, "onSurface"); input.setHintTextColor(theme.color("onSurfaceVariant"));
         input.setBackground(ThemeUi.surface(theme, "surfaceContainerHigh", theme.radiusControl())); input.setPadding(dp(12), dp(8), dp(12), dp(8));
@@ -250,16 +315,38 @@ final class SetupView extends FrameLayout implements Application.ActivityLifecyc
         theme = next; setBackgroundColor(theme.color("surface"));
         for (TextView label : labels) theme.styleText(label, label.getTextSize() / getResources().getDisplayMetrics().scaledDensity, label.getTextSize() / getResources().getDisplayMetrics().scaledDensity >= 20 ? 600 : 400, "onSurface");
         for (EditText input : inputs) styleInput(input);
-        for (Button button : buttons) theme.stylePill(button, true);
+        for (Button button : buttons) styleActionButton(button, true);
         for (CheckBox check : checks) { theme.styleText(check, 16, 400, "onSurface"); check.setButtonTintList(android.content.res.ColorStateList.valueOf(theme.color("primary"))); }
         for (SeekBar slider : sliders) theme.styleSlider(slider);
         for (Spinner spinner : selectors) if (spinner.getAdapter() instanceof ArrayAdapter) ((ArrayAdapter<?>) spinner.getAdapter()).notifyDataSetChanged();
         if (initialProblem != null) initialProblem.setTextColor(theme.color("error"));
         if (cameras.getAdapter() instanceof ArrayAdapter) ((ArrayAdapter<?>) cameras.getAdapter()).notifyDataSetChanged();
         if (streams.getAdapter() instanceof ArrayAdapter) ((ArrayAdapter<?>) streams.getAdapter()).notifyDataSetChanged();
-        render(controller.state());
+        show(current); render(controller.state());
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    private void padSides(View view) { view.setPadding(dp(24), view.getPaddingTop(), dp(24), view.getPaddingBottom()); }
+    @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight);
+        fitVisibleArea();
+    }
+    /** The full-screen overlay covers the system bar; keep the Save footer in the visible area. */
+    @SuppressWarnings("deprecation")
+    private void fitVisibleArea() {
+        int obscured = 0;
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            WindowManager windows = (WindowManager) getContext().getSystemService(Context.WINDOW_SERVICE);
+            if (windows != null) obscured = windows.getCurrentWindowMetrics().getWindowInsets()
+                .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
+        } else {
+            WindowInsets insets = getRootWindowInsets();
+            if (insets != null) obscured = insets.getSystemWindowInsetBottom();
+        }
+        Rect visible = new Rect(); getWindowVisibleDisplayFrame(visible);
+        int[] origin = new int[2]; getLocationOnScreen(origin);
+        obscured = Math.max(obscured, origin[1] + getHeight() - visible.bottom);
+        root.setPadding(0, 0, 0, Math.min(Math.max(obscured, 0), dp(16)));
+    }
     void cancelWork() { controller.close(); }
     void dispose() { if (disposed) return; disposed = true; controller.close(); locks.closePicker(); key.setText(""); if (application != null) application.unregisterActivityLifecycleCallbacks(this); }
     @Override protected void onDetachedFromWindow() { dispose(); super.onDetachedFromWindow(); }

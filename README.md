@@ -3,7 +3,7 @@
 An independent Android plugin for live UniFi Protect doorbell video, listening
 and tap-to-toggle two-way audio. Connects directly to your Protect console—no
 Home Assistant camera integration, go2rtc, FFmpeg or external restreamer needed.
-Optional door-lock control uses Kiosk Satellite's existing Home Assistant connection.
+Optional gate/door control uses Kiosk Satellite's existing Home Assistant connection.
 
 **Beta:** device and Protect firmware compatibility varies. Automated tests do
 not verify Android playback, microphone shutdown or visual rendering. Test these
@@ -60,37 +60,46 @@ never include your API key in screenshots or issue reports.
 ## Set up
 
 1. Enter your Protect console's hostname or IP, with `:port` if necessary.
-   HTTPS is added automatically. Enter your separate Protect API key.
-2. Press **Validate** under **Connect to Protect**. Doorbell, Display, Audio and
-   lock settings appear after successful validation.
-3. If prompted to trust a self-signed HTTPS certificate, independently verify
-   its SHA-256 fingerprint before accepting. A changed saved certificate is
-   rejected rather than automatically trusted.
-4. Choose your **Doorbell**, then **Refresh** the **Enabled stream** picker.
-   Select an available quality. The plugin never silently changes your quality.
-5. Run **Open Protect doorbell**. An unconfigured plugin opens native setup;
+   HTTPS is added automatically. Enter your separate Protect API key. Saving
+   these details validates in the background: the doorbell list loads and
+   Display, Audio and lock settings appear once it succeeds.
+2. If a self-signed HTTPS certificate needs approval, press **Validate** under
+   **Connect to Protect**, independently verify its SHA-256 fingerprint, then
+   accept. Certificate approval always needs that button; it is never automatic,
+   and a changed saved certificate is rejected rather than silently trusted.
+3. Choose your **Doorbell**. The **Enabled stream** picker loads automatically
+   from that doorbell. Select an available quality. The plugin never silently
+   changes your quality.
+4. Run **Open Protect doorbell**. An unconfigured plugin opens native setup;
    the viewer's cog button opens the same setup screen.
 
-Opening the viewer refreshes the doorbell list, stream availability and stream
-URL. Existing-doorbell native setup also validates when opened. Changing
-connection details invalidates the previous result. Validation never starts
-video or the microphone; opening the viewer starts playback, not Talk.
+Changing connection details or the selected doorbell invalidates the previous
+result and reloads the relevant list automatically. Opening the viewer also
+refreshes the doorbell list, stream availability and stream URL; existing-doorbell
+native setup validates when opened. Validation never starts video or the
+microphone; opening the viewer starts playback, not Talk.
 
 On older hosts without guided settings, use **Open Protect doorbell** to enter
-native setup and choose **Save and open doorbell**.
+native setup and choose **Save**. Native setup is split into **Connect**,
+**Doorbell**, **View**, **Audio** and **Home Assistant** tabs. Its picker and
+saved labels show Home Assistant friendly names where available, never entity
+IDs; the stored value remains the entity ID.
 
 ## Viewer controls
 
 - **Close:** stop playback and Talk, then reveal the dashboard. Android Back
   also closes the viewer.
 - **Setup:** edit settings. Close or Back returns to the viewer when setup was
-  opened from it; Talk does not restart. Unsaved native edits are discarded.
-- **Listen/Mute:** turn incoming doorbell audio on or off. Listening starts
-  muted by default.
+  opened from it; Talk does not restart. Unsaved native edits are discarded, and
+  native **Save** is greyed out until a value changes (first-time setup is
+  exempt).
+- **Listen/Mute:** turn incoming doorbell audio on or off. Green means
+  listening; red means muted. Listening starts muted by default.
 - **Microphone:** enable two-way audio in settings first and grant Kiosk
-  Satellite Android microphone permission. Tap once to start Talk and again to
-  stop. Green means off; red means starting, live or stopping.
-- **Door lock:** optional; see below.
+  Satellite Android microphone permission. The button is hidden while two-way
+  audio is disabled. Tap once to start Talk and again to stop. Red with a
+  strikethrough means muted/off; green means starting or live; red means stopping.
+- **Gate / door control:** optional; see below.
 
 Talk stops on Close, backgrounding, focus loss, stream failure or the microphone
 time limit. The default maximum is 20 seconds, including connection time, and
@@ -114,17 +123,26 @@ The plugin requests Android audio focus so other apps may lower or pause their
 audio. **This does not duck or mute Kiosk Satellite's built-in music.** It does
 not change saved volume levels or pause music groups.
 
-## Optional Home Assistant door lock
+## Optional Home Assistant gate / door control
 
-Choose a lock in the plugin settings or native setup. Leave it blank to hide
-the button. No extra Home Assistant credentials are required.
+Choose a lock or a gate cover in the plugin settings or native setup. Leave it
+blank to hide the button. No extra Home Assistant credentials are required. The
+native picker and saved label use Home Assistant friendly names where available,
+otherwise a neutral label; entity IDs are never shown by the plugin, although
+they remain the stored values.
 
-**A tap operates the selected lock immediately, without confirmation.** Green
-means locked; red means unlocked. The button is hidden if state or availability
-is unknown. Each tap rechecks state before issuing an explicit lock or unlock
-command; uncertain operations are not retried automatically. Locks requiring an
-unlock code may reject the command because the plugin does not supply a code.
-Setup, opening video and Talk never operate the lock.
+Cover entities are accepted only when their `device_class` is `door`, `gate`,
+`garage` or `shutter`; blinds, curtains, awnings and windows are deliberately
+excluded. A cover that is closed is shown as secure; an open cover is shown as
+insecure.
+
+**A tap operates the selected control immediately, without confirmation.** Green
+means locked/closed; red means unlocked/open. The button is hidden if state or
+availability is unknown, or if a selected cover has an unsupported device class.
+Each tap rechecks state before issuing an explicit lock/unlock or cover
+open/close command; uncertain operations are not retried automatically. Locks
+requiring an unlock code may reject the command because the plugin does not
+supply a code. Setup, opening video and Talk never operate the control.
 
 ## Open when the doorbell rings
 
@@ -166,6 +184,23 @@ action if needed. The plugin does not create automations or change dashboards.
 - Simultaneous microphone use by KS voice features or other apps can conflict.
   Long-running stability, latency and echo performance require device testing.
 
+## Changelog
+
+### 1.0.3
+
+- Native setup now uses Connect, Doorbell, View, Audio and Home Assistant tabs,
+  aligned 24 dp from the edges, with centred button labels and **Save** greyed
+  out until something changes (first-time setup is exempt).
+- Saving connection details auto-loads doorbells and streams in the background;
+  manual **Validate**, **Refresh** and certificate approval are unchanged.
+- The microphone control is hidden when two-way audio is disabled.
+- Listener icon shows green when listening and red when muted. Microphone icon
+  shows red with a strikethrough when muted/off, green when starting or live,
+  and red when stopping.
+- Optional Home Assistant gate/door cover control supports `door`, `gate`,
+  `garage` and `shutter` covers with open/close actions and friendly-name
+  labels in the plugin UI (entity IDs stay stored internally).
+
 ## Build and test
 
 Use JDK 17, Python 3.9+, Android SDK platform 35 and Android build-tools with D8.
@@ -183,12 +218,13 @@ JARs, logs, settings and generated test certificates are excluded.
 
 Tests download a versioned JSON.org JAR and generate test-only certificates under
 `build/tests/`. HTTPS tests use a local mock server, not a real Protect console.
-They do not use a real microphone or operate a real lock. Offline tests and
-source-level UI checks do not replace Android device testing.
+They do not use a real microphone or operate a real gate/door control. Offline
+tests and source-level UI checks do not replace Android device testing.
 
 Before normal use, verify video, listening, explicit Talk, toggle-off, timeout,
 Close/Back, backgrounding and network-failure shutdown on the device. Test the
-optional lock deliberately and locally, with a safe way to regain entry.
+optional gate/door control deliberately and locally, with a safe way to regain
+entry.
 
 ## License and acknowledgements
 

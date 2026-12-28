@@ -46,20 +46,32 @@ setup_source = (ROOT / 'src/net/protectsatellite/SetupView.java').read_text()
 assert setup_source.index('input.setSingleLine(true)') < setup_source.index('input.setTransformationMethod('), 'Apply password masking after single-line transformation'
 assert 'input.setSaveEnabled(false)' in setup_source
 assert 'return styleChoice(super.getView(' in setup_source and 'return styleChoice(super.getDropDownView(' in setup_source
-assert 'Save and open doorbell' in setup_source and 'dispose(); savedAction.run();' in setup_source
+assert 'button("Save")' in setup_source and 'dispose(); savedAction.run();' in setup_source
+for category in ('Connect', 'Doorbell', 'View', 'Audio', 'Home Assistant'):
+    assert '"' + category + '", Category.' in setup_source, 'Native setup needs category button: ' + category
 assert 'controller.chooseCamera(selected.id)' in setup_source and 'controller.chooseQuality(quality)' in setup_source
 assert 'button("Back")' not in setup_source
 viewer_source = (ROOT / 'src/net/protectsatellite/CameraView.java').read_text()
 assert 'button("Close")' in viewer_source and 'button("Back")' not in viewer_source
 assert 'MICROPHONE LIVE' not in viewer_source and 'private final TextView microphone' not in viewer_source
 assert 'ImageView.ScaleType.CENTER_INSIDE' in viewer_source and 'setCompoundDrawables' not in viewer_source
-assert 'theme.icon(name' in viewer_source and 'colorButton(talk, highlighted)' in viewer_source
+assert 'theme.icon(name' in viewer_source and 'colorButton(talk, idleMuted || stoppingTalk)' in viewer_source
+assert 'if (idleMuted) strike(talk);' in viewer_source
+assert 'boolean active = talkState.active();' in viewer_source
+assert 'Listening — tap to mute' in viewer_source and 'Muted — tap to listen' in viewer_source
+assert 'colorButton(listen, listeningMuted);' in viewer_source
+assert 'drawLine(' in viewer_source
+assert 'talk.setVisibility(settings.talkEnabled ? VISIBLE : GONE)' in viewer_source, 'Microphone button must be hidden until two-way audio is enabled'
 assert 'status.setVisibility(GONE)' in viewer_source and 'if (!disposed && error)' in viewer_source
 assert 'doorLock.setVisibility(' in viewer_source and 'lockState' in viewer_source
+lock_source = (ROOT / 'src/net/protectsatellite/HaLocks.java').read_text()
+assert 'device_class' in lock_source and 'gate' in lock_source and 'shutter' in lock_source
+assert 'open_cover' in lock_source and 'close_cover' in lock_source
+assert 'states.cover' in lock_source
 assert next(s for s in manifest['settings'] if s['key'] == 'controls')['default'] == 'Top'
 assert next(s for s in manifest['settings'] if s['key'] == 'sizing')['default'] == 'Stretch'
 assert next(s for s in manifest['settings'] if s['key'] == 'lockEntity')['type'] == 'entity'
-assert next(s for s in manifest['settings'] if s['key'] == 'lockEntity')['domain'] == 'lock'
+assert next(s for s in manifest['settings'] if s['key'] == 'lockEntity')['domain'] == ['lock', 'cover']
 assert set(manifest['capabilities']) == {'overlay', 'host.read', 'ha'}
 fields = {s['key']: s for s in manifest['settings']}
 assert fields['connectionState']['default'] == 'unvalidated'

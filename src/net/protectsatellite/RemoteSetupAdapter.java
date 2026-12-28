@@ -65,6 +65,10 @@ final class RemoteSetupAdapter implements AutoCloseable {
         known = next;
         if (connection) connectionState(next, false);
         else if (!Objects.equals(values.get("connectionState"), connected ? "validated" : "unvalidated")) connectionState(next, connected);
+        // A remote settings save is the user's go-ahead to look again. Populate
+        // the next picker without another Validate/Refresh press. Certificate
+        // approval still needs the explicit button because it needs a host run.
+        if ((connection || camera) && active == null) autoLoad(values, camera && !connection);
     }
     synchronized boolean event(String name, Map<String, Object> payload, Map<String, Object> values) {
         if (closed) return false;
@@ -85,15 +89,25 @@ final class RemoteSetupAdapter implements AutoCloseable {
         if (!button && !refresh) return false;
         if (id.isEmpty() || id.length() > 128) return true;
         end("error", "Replaced by another setup request");
-        Run run = new Run(id, new Settings(values), refresh && "quality".equals(payload.get("key"))); active = run;
-        connectionState(run.source, false);
+        startRun(id, values, refresh && "quality".equals(payload.get("key")), true);
+        return true;
+    }
+    /** Silent validation after a settings save: no host run to report progress to. */
+    private void autoLoad(Map<String, Object> values, boolean streams) {
+        Settings candidate = new Settings(values);
+        try { candidate.requireConnection(); if (streams) candidate.requireCamera(); }
+        catch (Exception ignored) { return; }
+        startRun("", values, streams, false);
+    }
+    private void startRun(String id, Map<String, Object> values, boolean streams, boolean markUnvalidated) {
+        Run run = new Run(id, new Settings(values), streams); active = run;
+        if (markUnvalidated) connectionState(run.source, false);
         try {
             run.source.requireConnection(); if (run.streams) run.source.requireCamera();
-            if (!progress(run, "Connecting to Protect…")) return true;
+            if (!progress(run, "Connecting to Protect…")) return;
             run.controller = new SetupController(values, ignored -> false, state -> enqueue(run, state), factory);
             run.controller.validate(run.source.console.toString(), run.source.apiKey);
         } catch (Exception e) { end("error", Failures.describe(e, "Setup could not start")); }
-        return true;
     }
     private void enqueue(Run run, SetupController.State state) {
         try { events.execute(() -> {
@@ -105,7 +119,9 @@ final class RemoteSetupAdapter implements AutoCloseable {
         }); } catch (RejectedExecutionException ignored) {}
     }
     private boolean progress(Run run, String message) {
-        if (host == null || active != run) return false;
+        if (active != run) return false;
+        if (run.id.isEmpty()) return true; // silent auto-load has no host run to report to
+        if (host == null) return false;
         try { if (host.setupResult(run.id, "running", DisplayText.limit(message, 1000))) return true; }
         catch (RuntimeException | LinkageError ignored) {}
         abandon(); return false;
@@ -114,6 +130,7 @@ final class RemoteSetupAdapter implements AutoCloseable {
         if (state.busy) { progress(run, state.message); return; }
         if (state.error) { end("error", state.message); return; }
         if (state.certificate != null) {
+            if (run.id.isEmpty()) { abandon(); return; } // trust needs a host run; leave Validate available
             if (!progress(run, "Certificate approval required before sending the API key")) return;
             run.waitingConfirmation = true;
             String trust = "SHA-256: " + state.certificate.fingerprint + "\nConsole: " + DisplayText.limit(state.certificate.origin, 240)
@@ -154,7 +171,7 @@ final class RemoteSetupAdapter implements AutoCloseable {
     private void abandon() { Run old = active; active = null; if (old != null && old.controller != null) old.controller.close(); }
     private void end(String state, String message) {
         Run old = active; if (old == null) return;
-        if (host != null) try { host.setupResult(old.id, state, DisplayText.limit(message, 1000)); } catch (RuntimeException | LinkageError ignored) {}
+        if (host != null && !old.id.isEmpty()) try { host.setupResult(old.id, state, DisplayText.limit(message, 1000)); } catch (RuntimeException | LinkageError ignored) {}
         abandon();
     }
     public synchronized void close() { closed = true; host = null; abandon(); events.shutdownNow(); }
