@@ -24,9 +24,12 @@ on your own device before relying on the plugin.
   to the audio destination returned by Protect for two-way audio.
 
 Doorbells are identified by reported hardware metadata, not their editable name.
-The filter recognises G4 Doorbell variants and G6 Entry/Pro Entry model names,
-or explicit doorbell metadata. This is **not a claim that every model has been
-device-tested**. Ordinary and unidentified cameras are excluded.
+The filter recognises Ubiquiti's official Protect doorbells and camera intercoms:
+G4 Doorbell / Pro / Pro PoE (and PoE Kit), Doorbell Lite, G6 Entry / Pro Entry,
+and UA G3 Intercom / UA Intercom (SKU variants such as `UVC-G6-Entry` and
+`UA-G3-Intercom` included), or explicit doorbell metadata. Access readers that
+are not Protect cameras are excluded. This is **not a claim that every model has
+been device-tested**. Ordinary and unidentified cameras are excluded.
 
 ## Install and update
 
@@ -87,8 +90,11 @@ IDs; the stored value remains the entity ID.
 
 ## Viewer controls
 
-- **Close:** stop playback and Talk, then reveal the dashboard. Android Back
-  also closes the viewer.
+- **Close:** stop playback and Talk, then reveal the dashboard. The
+  **Close Protect doorbell** plugin command does the same when invoked from a
+  kiosk action. Android Back also closes the viewer. Publishing an ESPHome button
+  or an active-screen sensor is a Kiosk Satellite host feature, not provided by
+  this plugin.
 - **Setup:** edit settings. Close or Back returns to the viewer when setup was
   opened from it; Talk does not restart. Unsaved native edits are discarded, and
   native **Save** is greyed out until a value changes (first-time setup is
@@ -200,6 +206,11 @@ action if needed. The plugin does not create automations or change dashboards.
 - Optional Home Assistant gate/door cover control supports `door`, `gate`,
   `garage` and `shutter` covers with open/close actions and friendly-name
   labels in the plugin UI (entity IDs stay stored internally).
+- Discovery now matches Ubiquiti's official Protect doorbell and camera intercom
+  models by hardware model/SKU (including UA G3 Intercom and UA Intercom, which
+  report `isDoorbell: false`), instead of a loose "doorbell" name substring.
+- Added the **Close Protect doorbell** command to stop playback and Talk and
+  return to the dashboard.
 
 ## Build and test
 

@@ -9,13 +9,33 @@ import org.json.*;
 final class DiscoveredCamera {
     final String id, name, address;
     DiscoveredCamera(String id, String name, String address) { this.id = id; this.name = name; this.address = address; }
+    /**
+     * Ubiquiti's official Protect doorbells and camera intercoms, as lowercased
+     * SKUs and display names with non-alphanumeric characters removed. The public
+     * Protect Integration API publishes no isDoorbell flag (and Access intercoms
+     * report isDoorbell: false even on the private API), so model identity is the
+     * authoritative signal there.
+     */
+    private static final Set<String> OFFICIAL_MODELS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+        "uvcg4doorbell", "uvcg4doorbellb", "uvcg4doorbellw", "g4doorbell",
+        "uvcg4doorbellpro", "uvcg4doorbellprob", "uvcg4doorbellprow", "g4doorbellpro",
+        "uvcg4doorbellpropoe", "uvcg4doorbellpropoeb", "uvcg4doorbellpropoew", "g4doorbellpropoe",
+        "uvcg4doorbellpropoekit", "g4doorbellpropoekit",
+        "uvcdoorbelllite", "doorbelllite", "uvcdoorbellliteb", "uvcdoorbelllitew",
+        "uvcdoorbell", "uvcdoorbellb", "uvcdoorbellw",
+        "uvcg6entry", "uvcg6entryb", "uvcg6entryw", "g6entry",
+        "uvcg6proentry", "uvcg6proentryb", "uvcg6proentryw", "g6proentry",
+        "uag3intercom", "uag3intercomb", "g3intercom", "uaintercom", "uaintercomb"
+    )));
+    private static String normalize(String model) {
+        return model.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    }
     static boolean doorbell(JSONObject camera) {
         JSONObject flags = camera.optJSONObject("featureFlags");
         if (Boolean.TRUE.equals(camera.opt("isDoorbell")) || flags != null && Boolean.TRUE.equals(flags.opt("isDoorbell"))) return true;
         for (String key : new String[] {"type", "model", "modelName", "marketName"}) {
-            Object raw = camera.opt(key); if (!(raw instanceof String)) continue;
-            String model = ((String) raw).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
-            if (model.contains("doorbell") || Arrays.asList("g6entry", "g6proentry", "uvcg6entry", "uvcg6proentry").contains(model)) return true;
+            Object raw = camera.opt(key);
+            if (raw instanceof String && OFFICIAL_MODELS.contains(normalize((String) raw))) return true;
         }
         return false; // Never infer hardware type from the editable camera name.
     }

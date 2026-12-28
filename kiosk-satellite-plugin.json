@@ -12,7 +12,8 @@
   "license": "Apache-2.0",
   "capabilities": ["overlay", "host.read", "ha"],
   "commands": [
-    {"id": "show", "title": "Open Protect doorbell"}
+    {"id": "show", "title": "Open Protect doorbell"},
+    {"id": "hide", "title": "Close Protect doorbell"}
   ],
   "buttons": [
     {"id": "validateConnection", "title": "Connect to Protect", "label": "Validate", "group": "Connection", "description": "Check the connection and find UniFi doorbells. Does not start video or the microphone."}

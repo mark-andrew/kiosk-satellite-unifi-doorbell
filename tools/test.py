@@ -37,9 +37,9 @@ for setting in manifest['settings']:
     if setting['type'] == 'secret':
         assert setting['default'] == ''
 assert next(s for s in manifest['settings'] if s['key'] == 'talkEnabled')['default'] is False
-assert [command['id'] for command in manifest['commands']] == ['show'], 'Exactly one menu action; retained show ID preserves host visibility choices'
+assert [command['id'] for command in manifest['commands']] == ['show', 'hide'], 'Retained show ID preserves host visibility choices; hide stops playback and returns to the dashboard'
 assert manifest['id'] == 'protect-camera' and manifest['name'] == 'UniFi Protect Doorbell'
-assert manifest['commands'][0]['title'] == 'Open Protect doorbell'
+assert [command['title'] for command in manifest['commands']] == ['Open Protect doorbell', 'Close Protect doorbell']
 assert manifest['minAndroidSdk'] == 26, 'AudioFocusRequest requires Android 8/API 26'
 # Source-level regression guards only: Android rendering is a separate device test.
 setup_source = (ROOT / 'src/net/protectsatellite/SetupView.java').read_text()
@@ -105,6 +105,10 @@ assert 'StreamPlayer' not in remote_source and 'Talkback(' not in remote_source 
 plugin_source = (ROOT / 'src/net/protectsatellite/ProtectPlugin.java').read_text()
 assert plugin_source.count('public void onThemeChanged(') == 2, 'Both overlays handle host theme changes'
 assert all(s not in plugin_source for s in ('DiagnosticRun', 'diagnose(', 'showWindow(', 'publishStatusTile(', 'host.log(')), 'No legacy debug commands or connection-test UI'
+discovered_source = (ROOT / 'src/net/protectsatellite/DiscoveredCamera.java').read_text()
+assert 'OFFICIAL_MODELS' in discovered_source and '"uag3intercom"' in discovered_source and '"uaintercom"' in discovered_source
+assert 'model.contains("doorbell")' not in discovered_source, 'Discovery must use the official model allowlist, not a name substring'
+assert 'if ("hide".equals(command))' in plugin_source, 'Menu hide command must stop playback and reveal the dashboard'
 assert 'CallbackScope' in viewer_source and 'postPlayback(token,' in viewer_source
 assert 'playbackCallbacks.current(token)' in viewer_source and 'playbackCallbacks.next();' in viewer_source
 assert 'view == owner[0]' in plugin_source and 'setupView == owner[0]' in plugin_source, 'Old overlay callbacks cannot affect a replacement'
